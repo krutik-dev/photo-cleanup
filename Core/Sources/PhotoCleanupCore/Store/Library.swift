@@ -19,9 +19,10 @@ public final class Library {
     public let store: Store
     public let root: URL
 
-    /// Where previews go when the app says so: a caches folder, which macOS may empty when the disk
-    /// is full. They are made again when a photo is opened. Nil (the command line tool, tests): next
-    /// to the library. Thumbnails always stay with the library: they stand in while a drive is away.
+    /// Where previews go when the app says so: a caches folder. The app deletes them itself when they
+    /// are no longer needed (see `PreviewCache.swift`); they are made again when a photo is opened.
+    /// Nil (the command line tool, tests): next to the library. Thumbnails always stay with the
+    /// library: they stand in while a drive is away.
     nonisolated(unsafe) public static var previewsRoot: URL?
 
     public var thumbsDir: URL { dir.appendingPathComponent("thumbs") }
