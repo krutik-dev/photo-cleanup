@@ -25,9 +25,7 @@ public final class Library {
     nonisolated(unsafe) public static var previewsRoot: URL?
 
     public var thumbsDir: URL { dir.appendingPathComponent("thumbs") }
-    public var previewsDir: URL {
-        Library.previewsRoot?.appendingPathComponent(dir.lastPathComponent) ?? dir.appendingPathComponent("previews")
-    }
+    public var previewsDir: URL { Library.previewsDir(forLibraryAt: dir) }
     public var sheetsDir: URL { dir.appendingPathComponent("sheets") }
 
     public func thumbURL(_ id: Int64) -> URL { thumbsDir.appendingPathComponent("\(id).jpg") }

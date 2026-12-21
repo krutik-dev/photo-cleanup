@@ -235,9 +235,7 @@ public final class Analyzer {
             try writeJPEG(thumb, to: library.thumbURL(photoId))
         }
         // Previews made from the previous version of the file are stale now; they are remade on demand.
-        for name in ["\(photoId).jpg", "\(photoId).mid.jpg"] {
-            try? FileManager.default.removeItem(at: library.previewsDir.appendingPathComponent(name))
-        }
+        library.removePreviews(of: [photoId])
     }
 
     /// Every photo and video in the photo folder. The video half of a Live Photo (a .mov named like
