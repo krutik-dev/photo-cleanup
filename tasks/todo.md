@@ -1220,3 +1220,165 @@ Not done, and why:
   something to find.
 - The real folder's drive was not connected, so which video formats it holds is not known.
   Formats AVFoundation does not open (`avi`, `mkv`, `mts`) are not listed.
+
+# Previews that go away when they are no longer needed - design and plan (asked 2026-12-20)
+
+Branch `preview-cache-cleanup`, cut from `origin/main`. For whoever builds it: work through the
+tasks in order, test first, one commit per task, and tick the boxes under Steps.
+
+## What is true today (measured on the owner's Mac, app 0.3.0, one library of 1,161 photos)
+
+- The app's data was 780 MB: previews 650 MB (917 files), thumbnails 71 MB, the app 51 MB,
+  `library.sqlite` 7 MB.
+- A preview is a JPEG the app makes the first time a photo is shown large and keeps for good
+  (`preview()` in `Catalog/Router.swift`): `<id>.mid.jpg` at 1,280 px for the large tile of a group
+  and for covers (453 files, 154 MB), and `<id>.jpg` at 2,400 px when a HEIC, RAW or video is
+  opened (464 files, 494 MB). That is about 0.7 MB per photo looked at.
+- Nothing trims them. 0.3.0 moved them to `~/Library/Caches` "where macOS may reclaim them"; macOS
+  did not. They only go when the photo's file changes or the whole library is removed. 363 of the
+  691 photos with previews were already in `_to_remove`.
+
+## Design (approved by the owner 2026-12-20)
+
+Goal: the preview cache holds what is being reviewed now, and little else. Thumbnails and the
+database are not touched. A preview that is asked for again is made again, as today.
+
+1. **A group is marked reviewed:** the previews of its photos are deleted (owner's rule).
+2. **The folder is done:** its whole preview cache is emptied (owner's rule). "Done" is my call:
+   the clean-up step of Finish has run (all of it, not "duplicates only").
+3. **Older than 7 days:** a preview written more than 7 days ago is deleted, at launch for every
+   library and for one library when it is opened (owner's rule; the two moments are my call).
+4. My call: at launch, a folder of previews whose library no longer exists is deleted too.
+
+Not in this change: a size limit, a setting, smaller previews, anything about thumbnails.
+
+Approaches considered:
+- Delete on these three events (chosen): it follows how the app is used, and needs no bookkeeping.
+- A size limit with oldest-first eviction: bounds the worst case, but keeps previews of reviewed
+  groups around until the limit is hit, which is not what the owner asked for.
+- No preview files at all (make each one in memory per request): nothing to clean, but a HEIC is
+  decoded again on every look, and the review board asks for the same picture often.
+
+## Rules for every task
+
+- Swift package `Core`, tests with `cd Core && swift test`. No new dependency.
+- Only preview files are deleted: never a thumbnail, a database file or a photo.
+- Only ids the library knows are turned into file names.
+- The installed app and its library are the owner's (see `tasks/lessons.md`): tests use temporary
+  folders, the end-to-end run uses the command line tool on a scratch folder.
+- 7 days is `7 * 24 * 3600` seconds, measured from the file's modification date.
+
+## What to look at closely (each has a test in the task named)
+
+1. Taking the reviewed mark off a group deletes nothing (T2).
+2. After the cache is emptied, the next `/mid/<id>` is made again and is not a 500: the previews
+   folder itself stays (T3).
+3. "Duplicates only" clean-up does not empty the cache; it only drops the previews of the groups
+   it marks reviewed (T3).
+4. The sweep leaves a preview of 6 days 23 hours, every thumbnail and `library.sqlite` (T1, T4).
+5. An id such as `../../library` or one of another library, sent to `/api/reviewed`, deletes
+   nothing (T2).
+6. Previews next to the library (command line tool, tests: `Library.previewsRoot == nil`) are swept
+   too, and no library's own folder is taken for a leftover (T4).
+
+## Tasks
+
+### T1. The three ways previews are deleted
+
+Files: create `Core/Sources/PhotoCleanupCore/Store/PreviewCache.swift`; modify
+`Store/Library.swift` (use the static function below for `previewsDir`), `Analyzer/Analyzer.swift`
+lines 237-240 (call `removePreviews(of:)` in place of the loop); create
+`Core/Tests/PhotoCleanupCoreTests/PreviewCacheTests.swift`.
+
+Produces, in an extension of `Library`:
+
+```swift
+public static let previewMaxAge: TimeInterval = 7 * 24 * 3600
+/// Where the previews of the library in `dir` are kept; the same rule as `previewsDir`, without opening it.
+public static func previewsDir(forLibraryAt dir: URL) -> URL
+/// `<id>.jpg` and `<id>.mid.jpg` of each photo. A missing file is fine.
+public func removePreviews(of ids: [Int64])
+/// Every file in the previews folder. The folder stays.
+public func removeAllPreviews()
+/// Files in `dir` last written more than `age` before `now`. Returns how many were deleted.
+@discardableResult public static func removePreviews(in dir: URL, olderThan age: TimeInterval, now: Date = Date()) -> Int
+```
+
+- [ ] Tests (fail first): `testPreviewsOfGivenPhotosAreRemovedAndOthersStay` (ids 1 and 2 have both
+      sizes, remove `[1, 7]`: both files of 1 gone, both of 2 there, the thumbnail of 1 there);
+      `testEmptyingKeepsTheFolder` (three files, then zero files and the folder exists);
+      `testOnlyPreviewsOlderThanSevenDaysAreSwept` (modification dates 8 days, 7 days + 1 s and
+      6 days 23 h before `now`: returns 2, the third stays; a folder that does not exist returns 0);
+      `testPreviewsDirFollowsPreviewsRoot` (nil: `<dir>/previews`; set: `<root>/<dir name>`).
+- [ ] Implement, run `swift test`, commit.
+
+### T2. A group marked reviewed loses its previews
+
+Files: modify `Catalog/Catalog.swift` `setReviewed` (after the write, when `on`, call
+`library.removePreviews(of:)` with the ids that passed the existing guard); test in
+`RouterTests.swift`.
+
+- [ ] Tests (fail first), through the router as the page does it:
+      `testMarkingReviewedDeletesThePreviewsOfThosePhotos` (GET `/mid/a`, `/mid/b`, `/full/b`; POST
+      `/api/reviewed` `{ids: [b], reviewed: true}`: the two files of b are gone, `a.mid.jpg` and
+      both thumbnails are there; GET `/mid/b` is 200 with a file again);
+      `testTakingTheMarkOffOrAnUnknownIdDeletesNothing` (previews of a and b made; POST with
+      `reviewed: false` for both, then `reviewed: true` for `["../../library", "999"]`: every
+      preview and `library.sqlite` still there).
+- [ ] Implement, run `swift test`, commit.
+
+### T3. Clean-up empties the folder's previews
+
+Files: modify `Catalog/FileSteps.swift` `cleanUp` (when `!duplicatesOnly`, call
+`library.removeAllPreviews()` after the moves, whatever `result.errors` holds); test in
+`FileStepsTests.swift`, in the style of the clean-up tests there.
+
+- [ ] Tests (fail first): `testCleanUpEmptiesThePreviews` (previews of a kept and a removed photo
+      exist; `cleanUp()`: the previews folder is empty and still there; the router then serves
+      `/mid/<kept>` as a new file); `testDuplicatesOnlyCleanUpKeepsOtherPreviews` (a duplicate group
+      and one other photo with previews; `cleanUp(duplicatesOnly: true)`: the other photo's preview
+      is there, the previews of the group it marked reviewed are gone).
+- [ ] Implement, run `swift test`, commit.
+
+### T4. The sweep at launch and when a folder is opened
+
+Files: modify `App/Workspace.swift`: a new `public func sweepPreviews(now: Date = Date())`, called
+at the end of `init`; in `open(id:)`, after `Library.open`, call
+`Library.removePreviews(in: library.previewsDir, olderThan: Library.previewMaxAge)`. Test in
+`AppRouterTests.swift`.
+
+`sweepPreviews`: for every folder in `librariesDir` that holds `library.sqlite`, sweep
+`Library.previewsDir(forLibraryAt:)` with `Library.previewMaxAge`. Then, only when
+`Library.previewsRoot` is set, delete each folder in it whose name is not one of those libraries.
+
+- [ ] Tests (fail first): `testTheSweepDropsOldPreviewsAndLeavesTheRest` (previews next to the
+      library: one 8 days old, one new; `sweepPreviews()`: the old one is gone, the new one, the
+      thumbnail and `library.sqlite` are there); `testTheSweepDropsPreviewsOfLibrariesThatAreGone`
+      (`Library.previewsRoot` set to a temporary folder holding `one/` and `gone/`, put back to nil
+      afterwards: `gone/` is deleted, `one/` and its new preview stay);
+      `testOpeningAFolderSweepsItsOldPreviews` (an 8-day-old preview, `workspace.open(id: "one")`:
+      gone).
+- [ ] Implement, run `swift test`, commit.
+
+### T5. Words, version, end-to-end run, pull request
+
+- [ ] Comments that still say previews are kept or left to macOS: `Router.swift` (`preview`),
+      `Library.swift` (`previewsRoot`), `MacApp/AppModel.swift` line 48. README lines 209-212: say
+      when previews are deleted.
+- [ ] `project.yml`: `MARKETING_VERSION: "0.3.1"`, `CURRENT_PROJECT_VERSION: "4"`.
+- [ ] End to end with `photocleanup-cli` on a scratch folder of pictures that ship with macOS
+      (HEIC among them), never the real folder: `analyze`, then `serve` on a spare port; ask for
+      `/mid` and `/full` of a group, mark it reviewed, list the previews folder before and after;
+      set one preview's date back 8 days and start `serve` again; run `clean-up` and list again.
+      Then remove the scratch folders and anything the tool left in `~/Library/Caches`; say what
+      was removed.
+- [ ] A Review section here; `docs/pr/3-preview-cache-cleanup.md`; push the branch and open the
+      pull request. Release 0.3.1 (the disk image) follows the merge and is the owner's step.
+
+## Steps
+
+- [ ] T1. Delete by photo, delete all, delete by age; tests
+- [ ] T2. Marked reviewed: previews of the group go; tests
+- [ ] T3. Clean-up: the folder's previews go; tests
+- [ ] T4. Sweep at launch and on open, leftovers of removed libraries; tests
+- [ ] T5. Comments, README, 0.3.1, end-to-end run, review guide, pull request
