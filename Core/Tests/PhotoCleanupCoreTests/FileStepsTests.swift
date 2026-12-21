@@ -226,6 +226,36 @@ final class FileStepsTests: XCTestCase {
         XCTAssertEqual([again.moved, again.reviewed], [0, 0])
     }
 
+    /// Asks for the mid-size preview of each photo, as the review board does, and returns the previews on disk.
+    @discardableResult
+    func look(at originals: [String]) -> [String] {
+        let router = Router(catalog: catalog, appDir: base)
+        for rel in originals { XCTAssertEqual(router.handle(method: "GET", path: "/mid/\(ids[rel]!)").status, 200, rel) }
+        return previews()
+    }
+
+    func previews() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: library.previewsDir.path)) ?? []).sorted()
+    }
+
+    func testCleanUpEmptiesThePreviews() throws {
+        XCTAssertEqual(look(at: ["Camera/home1.jpg", "Camera/home1 2.jpg", "Trip/sea17-0.jpg"]).count, 3)
+
+        XCTAssertEqual(try catalog.cleanUp().moved, 2)
+
+        XCTAssertEqual(previews(), [], "the folder is done: nothing is kept")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: library.previewsDir.path))
+        XCTAssertEqual(look(at: ["Camera/home1.jpg"]), ["\(ids["Camera/home1.jpg"]!).mid.jpg"], "a kept photo looked at again gets a new preview")
+    }
+
+    func testDuplicatesOnlyCleanUpKeepsOtherPreviews() throws {
+        look(at: ["Camera/home1.jpg", "Camera/home1 2.jpg", "Trip/IMG_10.jpg"])
+
+        XCTAssertEqual(try catalog.cleanUp(duplicatesOnly: true).reviewed, 1)
+
+        XCTAssertEqual(previews(), ["\(ids["Trip/IMG_10.jpg"]!).mid.jpg"], "only the group of copies it marked reviewed loses its previews")
+    }
+
     func testCleanUpAfterOrganizeAndUndoInEitherOrder() throws {
         let before = files()
         try nameTripAndSwitchFolderOn()
