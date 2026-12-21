@@ -99,6 +99,24 @@ public final class Workspace {
         self.uiDir = uiDir
         self.embedder = embedder
         try? FileManager.default.createDirectory(at: librariesDir, withIntermediateDirectories: true)
+        sweepPreviews()
+    }
+
+    /// Deletes every library's previews of more than 7 days ago, and the previews left behind by a
+    /// library that no longer exists. Run when the app starts; nothing but preview files is touched.
+    public func sweepPreviews(now: Date = Date()) {
+        let fm = FileManager.default
+        let libraries = ((try? fm.contentsOfDirectory(at: librariesDir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { fm.fileExists(atPath: $0.appendingPathComponent("library.sqlite").path) }
+        for dir in libraries {
+            Library.removePreviews(in: Library.previewsDir(forLibraryAt: dir), olderThan: Library.previewMaxAge, now: now)
+        }
+        guard let root = Library.previewsRoot else { return }
+        let known = Set(libraries.map(\.lastPathComponent))
+        for dir in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? [] {
+            guard (try? dir.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true, !known.contains(dir.lastPathComponent) else { continue }
+            try? fm.removeItem(at: dir)
+        }
     }
 
     private func locked<T>(_ body: () throws -> T) rethrows -> T {
@@ -252,6 +270,8 @@ public final class Workspace {
             if session?.id == id { return }
             closeLocked()
             let library = try Library.open(at: librariesDir.appendingPathComponent(id))
+            // The app may stay open for weeks: old previews also go each time a folder is opened.
+            Library.removePreviews(in: library.previewsDir, olderThan: Library.previewMaxAge)
             let catalog = try Catalog(library: library)
             library.markOpened()
             session = Session(id: id, library: library, catalog: catalog, router: Router(catalog: catalog, appDir: uiDir))

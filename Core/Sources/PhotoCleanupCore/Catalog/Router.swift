@@ -219,8 +219,9 @@ public final class Router {
         return thumbnail(src, maxPixels: longest > 0 ? min(longest, maxPixels) : maxPixels)
     }
 
-    /// A JPEG of a photo at most `maxPixels` on its long side, made once and kept: what the web view
-    /// shows for formats it cannot (HEIC, RAW), and the mid size. For a video, its poster frame.
+    /// A JPEG of a photo at most `maxPixels` on its long side: what the web view shows for formats it
+    /// cannot (HEIC, RAW), and the mid size. For a video, its poster frame. Made once and kept until
+    /// it is no longer needed (see `PreviewCache.swift`).
     private func preview(source: URL, video: Bool, name: String, maxPixels: Int) -> URL? {
         let target = catalog.library.previewsDir.appendingPathComponent("\(name).jpg")
         previewLock.lock()

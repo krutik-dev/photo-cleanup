@@ -206,10 +206,12 @@ is a row in that database, not a path: moving or renaming a file, in the app or 
 everything decided about it. Every file the app moves is written to the `file_move` table before it
 moves, so a crash mid-step cannot lose track of a file.
 
-What can be made again lives in `~/Library/Caches/local.photocleanup.app/`, where macOS may reclaim
-it: the larger previews of photos you opened, and Core ML's compiled copy of the face model. Core ML
-makes such a copy for every place the app was started from and never removes one, so the app
-empties that cache when it holds more than the one copy in use.
+What can be made again lives in `~/Library/Caches/local.photocleanup.app/`: the larger previews of
+photos you looked at, and Core ML's compiled copy of the face model. The app keeps both small
+itself. A preview is close to a megabyte, so it is deleted when its group is marked reviewed, when
+the folder is cleaned up, and when it is more than 7 days old; a photo looked at again gets a new
+one. Core ML makes a copy of the model for every place the app was started from and never removes
+one, so the app empties that cache when it holds more than the one copy in use.
 
 ## Development
 

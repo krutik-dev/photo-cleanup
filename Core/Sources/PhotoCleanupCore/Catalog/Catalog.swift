@@ -236,16 +236,19 @@ public final class Catalog {
     }
 
     /// Marks photos (the members of a group) as reviewed or not. Returns all reviewed photos.
+    /// A reviewed group is done with: the large previews of its photos are deleted.
     @discardableResult
     public func setReviewed(_ ids: [String], _ on: Bool) throws -> [String] {
         try locked {
-            try library.store.db.write { db in
-                for id in ids {
-                    guard rows[id] != nil, let pid = Int64(id) else { continue }
+            let known = ids.filter { rows[$0] != nil }.compactMap(Int64.init)
+            let reviewed = try library.store.db.write { db in
+                for pid in known {
                     try db.execute(sql: on ? "INSERT OR IGNORE INTO reviewed (photo_id) VALUES (?)" : "DELETE FROM reviewed WHERE photo_id = ?", arguments: [pid])
                 }
                 return try Int64.fetchAll(db, sql: "SELECT photo_id FROM reviewed ORDER BY photo_id").map(String.init)
             }
+            if on { library.removePreviews(of: known) }
+            return reviewed
         }
     }
 

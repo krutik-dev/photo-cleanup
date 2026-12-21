@@ -80,6 +80,44 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: preview.file!.path)[.modificationDate] as? Date, made)
     }
 
+    // MARK: - Previews go when their group is reviewed
+
+    func previewFiles() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: library.previewsDir.path)) ?? []).sorted()
+    }
+
+    func testMarkingReviewedDeletesThePreviewsOfThosePhotos() throws {
+        for path in ["/mid/\(a)", "/mid/\(b)", "/full/\(b)"] { XCTAssertEqual(router.handle(method: "GET", path: path).status, 200, path) }
+        XCTAssertEqual(previewFiles(), ["\(a).mid.jpg", "\(b).jpg", "\(b).mid.jpg"])
+
+        XCTAssertEqual(json(post("/api/reviewed", ["ids": [b], "reviewed": true]))["reviewed"] as? [String], [b])
+
+        XCTAssertEqual(previewFiles(), ["\(a).mid.jpg"], "only the reviewed photo's previews go")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: library.thumbURL(Int64(a)!).path), "thumbnails stay")
+        // Looked at again, it is made again.
+        let again = router.handle(method: "GET", path: "/mid/\(b)")
+        XCTAssertEqual(again.status, 200)
+        XCTAssertEqual(again.file?.lastPathComponent, "\(b).mid.jpg")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(again.file).path))
+    }
+
+    func testTakingTheMarkOffOrAnUnknownIdDeletesNothing() throws {
+        _ = post("/api/reviewed", ["ids": [a, b], "reviewed": true])
+        for path in ["/mid/\(a)", "/mid/\(b)", "/full/\(b)"] { _ = router.handle(method: "GET", path: path) }
+        let made = previewFiles()
+        XCTAssertEqual(made.count, 3)
+        // A file an unchecked id would reach: `<previews>/../../library.jpg`.
+        let outside = library.dir.deletingLastPathComponent().appendingPathComponent("library.jpg")
+        try Data("not a preview".utf8).write(to: outside)
+
+        _ = post("/api/reviewed", ["ids": [a, b], "reviewed": false])
+        _ = post("/api/reviewed", ["ids": ["../../library", "999"], "reviewed": true])
+
+        XCTAssertEqual(previewFiles(), made)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outside.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: library.dir.appendingPathComponent("library.sqlite").path))
+    }
+
     func testRequestsAreValidated() {
         XCTAssertEqual(json(post("/api/decide", ["changes": [a: "remove", b: "sideways", "nope": "keep"]]))["decisions"] as? [String: String], [a: "remove"])
         XCTAssertEqual(json(post("/api/decide", ["changes": [a: NSNull()]]))["decisions"] as? [String: String], [:])

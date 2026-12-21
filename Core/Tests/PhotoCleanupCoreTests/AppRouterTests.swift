@@ -43,6 +43,7 @@ final class AppRouterTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        Library.previewsRoot = nil
         workspace?.close()
         router = nil
         workspace = nil
@@ -121,6 +122,58 @@ final class AppRouterTests: XCTestCase {
         let moved = json(post("/app/window", ["action": "drag"]))
         XCTAssertNil(moved["state"])
         XCTAssertEqual(picker.windowActions, ["drag"])
+    }
+
+    // MARK: - Old previews are swept
+
+    /// A file standing in for a preview of library `one`, written `days` ago, next to the library.
+    @discardableResult
+    func preview(_ name: String, days: Double, in dir: URL? = nil) throws -> URL {
+        let dir = dir ?? base.appendingPathComponent("libraries/one/previews")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(name)
+        try Data("preview".utf8).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-days * 24 * 3600)], ofItemAtPath: url.path)
+        return url
+    }
+
+    func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    func testTheSweepDropsOldPreviewsAndLeavesTheRest() throws {
+        let old = try preview("5.jpg", days: 8), new = try preview("6.mid.jpg", days: 1)
+
+        // Starting the app is a new workspace on the same libraries.
+        let launched = Workspace(librariesDir: base.appendingPathComponent("libraries"), uiDir: base.appendingPathComponent("ui"))
+
+        XCTAssertFalse(exists(old))
+        XCTAssertTrue(exists(new))
+        XCTAssertTrue(exists(base.appendingPathComponent("libraries/one/thumbs/\(photo).jpg")), "thumbnails are not swept, however old")
+        XCTAssertTrue(exists(base.appendingPathComponent("libraries/one/library.sqlite")))
+        launched.sweepPreviews(now: Date().addingTimeInterval(7 * 24 * 3600))
+        XCTAssertFalse(exists(new), "a week later it is old too")
+    }
+
+    func testTheSweepDropsPreviewsOfLibrariesThatAreGone() throws {
+        let root = base.appendingPathComponent("caches/Previews")
+        Library.previewsRoot = root
+        let kept = try preview("1.mid.jpg", days: 1, in: root.appendingPathComponent("one"))
+        let old = try preview("2.jpg", days: 8, in: root.appendingPathComponent("one"))
+        let leftover = try preview("1.jpg", days: 1, in: root.appendingPathComponent("gone"))
+
+        workspace.sweepPreviews()
+
+        XCTAssertFalse(exists(leftover.deletingLastPathComponent()), "no library, no previews")
+        XCTAssertTrue(exists(kept))
+        XCTAssertFalse(exists(old))
+    }
+
+    func testOpeningAFolderSweepsItsOldPreviews() throws {
+        let old = try preview("5.jpg", days: 8), new = try preview("6.mid.jpg", days: 1)
+
+        try workspace.open(id: "one")
+
+        XCTAssertFalse(exists(old))
+        XCTAssertTrue(exists(new))
     }
 
     func testRemovingAFolderTakesItsLibraryAwayAndLeavesThePhotos() throws {

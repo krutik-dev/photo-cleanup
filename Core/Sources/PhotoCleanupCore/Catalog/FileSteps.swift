@@ -300,6 +300,7 @@ extension Catalog {
     /// folder too). The video half of a Live Photo goes with its photo.
     /// With `duplicatesOnly`, just the extra copies in groups of exact duplicates go (nothing to judge
     /// there), and those groups count as reviewed afterwards, which takes them off the review list.
+    /// A full clean-up also empties the library's previews.
     public func cleanUp(duplicatesOnly: Bool = false) throws -> CleanupResult {
         try locked {
             try requirePhotoFolder()
@@ -322,6 +323,9 @@ extension Catalog {
                 let marked = Set(try library.store.db.read { try Int64.fetchAll($0, sql: "SELECT photo_id FROM reviewed") }.map(String.init))
                 result.reviewed = done.filter { !marked.isSuperset(of: $0.members) }.count
                 try setReviewed(done.flatMap(\.members), true)
+            } else {
+                // The folder is done with: no preview is needed until a photo is looked at again.
+                library.removeAllPreviews()
             }
             try regroup()
             return result

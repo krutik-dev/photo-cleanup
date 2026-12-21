@@ -45,7 +45,8 @@ final class AppModel: ObservableObject {
         let home = id == AppModel.releaseIdentifier ? "Photo Cleanup" : id
         let libraries = ProcessInfo.processInfo.environment["PHOTOCLEANUP_LIBRARIES"].map { URL(fileURLWithPath: $0) }
             ?? support.appendingPathComponent("\(home)/Libraries")
-        // Previews and Core ML's compiled model are caches: they live where macOS may reclaim them.
+        // Previews and Core ML's compiled model are caches: they live in the caches folder, and the app
+        // keeps both small itself.
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(id)
         if ProcessInfo.processInfo.environment["PHOTOCLEANUP_LIBRARIES"] == nil { Library.previewsRoot = caches.appendingPathComponent("Previews") }
         // Face recognition model inside the app; nil when the app was built without it.
